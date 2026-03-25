@@ -1,0 +1,103 @@
+name: NVD Dependency Check
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master, develop ]
+
+jobs:
+  dependency-check:
+    name: OWASP Dependency Check
+    runs-on: self-hosted        # ← Runs on your GCP server instead of GitHub's VM
+
+    steps:
+      # Step 1: Checkout the project code
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # Step 2: Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Step 3: Install dependencies
+      - name: Install Dependencies
+        run: npm ci
+
+      # Step 4: Run unit tests before security scan
+      - name: Run Unit Tests
+        run: npm test
+        continue-on-error: true  # Don't block security scan if tests fail
+
+      # Step 5: Ensure NVD data & report directories exist on GCP
+      # No cache step needed — DB already lives persistently on your GCP server
+      - name: Prepare Directories
+        run: |
+          mkdir -p $HOME/owasp-dependency-check/data
+          mkdir -p $HOME/owasp-dependency-check/reports/${{ github.run_number }}
+
+      # Step 6: Run OWASP Dependency Check via Docker
+      # Uses the existing NVD DB on GCP — no re-download on every run ✅
+      - name: Run OWASP Dependency Check
+        run: |
+          docker run --rm \
+            -u $(id -u):$(id -g) \
+            --volume ${{ github.workspace }}:/src:z \
+            --volume $HOME/owasp-dependency-check/data:/usr/share/dependency-check/data:z \
+            --volume $HOME/owasp-dependency-check/reports/${{ github.run_number }}:/report:z \
+            owasp/dependency-check:latest \
+            --scan /src \
+            --format "HTML" \
+            --format "JSON" \
+            --format "SARIF" \
+            --project "${{ github.repository }}" \
+            --out /report \
+            --nvdApiKey ${{ secrets.NVD_API_KEY }} \
+            --nvdApiDelay 1000 \
+            --failOnCVSS 1 \
+            --enableRetired \
+            --nodeAuditSkipDevDependencies \
+            --exclude "**/node_modules/**"
+
+      # Step 7: Upload SARIF to GitHub Security tab
+      - name: Upload SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: ${{ github.workspace }}/../../../owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.sarif
+        continue-on-error: true  # Needs GitHub Advanced Security (paid plan)
+
+      # Step 8: Upload full report as downloadable artifact to GitHub
+      - name: Upload Dependency Check Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-check-report-${{ github.run_number }}
+          path: $HOME/owasp-dependency-check/reports/${{ github.run_number }}/
+          retention-days: 30
+
+      # Step 9: Cleanup old reports on GCP (keep last 10 runs only)
+      - name: Cleanup Old Reports
+        if: always()
+        run: |
+          cd $HOME/owasp-dependency-check/reports
+          ls -t | tail -n +11 | xargs -r rm -rf
+          echo "Kept last 10 reports. Current reports:"
+          ls -lh $HOME/owasp-dependency-check/reports/
+
+      # Step 10: Print summary to Actions log
+      - name: Print Scan Summary
+        if: always()
+        run: |
+          echo "========================================"
+          echo "  OWASP Dependency Check Complete"
+          echo "========================================"
+          echo "Repo     : ${{ github.repository }}"
+          echo "Branch   : ${{ github.ref_name }}"
+          echo "Run #    : ${{ github.run_number }}"
+          echo "Runner   : GCP Self-Hosted"
+          echo "NVD DB   : $HOME/owasp-dependency-check/data"
+          echo "Report   : See Artifacts tab above"
+          echo "========================================"
