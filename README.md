@@ -104,3 +104,4 @@ In `.github/workflows/dependency-check.yml`, change `--failOnCVSS`:
 --failOnCVSS 7    # Fail on High and Critical only
 --failOnCVSS 9    # Fail on Critical only
 ```
+# trigger
