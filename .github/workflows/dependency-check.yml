@@ -66,8 +66,8 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
-          sarif_file: ${{ github.workspace }}/../../../owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.sarif
-        continue-on-error: true  # Needs GitHub Advanced Security (paid plan)
+          sarif_file: /home/cloud_user_p_ad216890/owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.sarif
+        continue-on-error: true
 
       # Step 8: Upload full report as downloadable artifact to GitHub
       - name: Upload Dependency Check Report
@@ -75,7 +75,7 @@ jobs:
         if: always()
         with:
           name: dependency-check-report-${{ github.run_number }}
-          path: $HOME/owasp-dependency-check/reports/${{ github.run_number }}/
+          path: /home/cloud_user_p_ad216890/owasp-dependency-check/reports/${{ github.run_number }}/
           retention-days: 30
 
       # Step 9: Cleanup old reports on GCP (keep last 10 runs only)
