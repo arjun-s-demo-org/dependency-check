@@ -5,11 +5,12 @@ on:
     branches: [ main, master, develop ]
   pull_request:
     branches: [ main, master, develop ]
+  workflow_dispatch:  # Allows manual trigger from GitHub UI
 
 jobs:
   dependency-check:
     name: OWASP Dependency Check
-    runs-on: self-hosted        # ← Runs on your GCP server instead of GitHub's VM
+    runs-on: self-hosted  # Runs on your GCP server
 
     steps:
       # Step 1: Checkout the project code
@@ -32,14 +33,13 @@ jobs:
         continue-on-error: true  # Don't block security scan if tests fail
 
       # Step 5: Ensure NVD data & report directories exist on GCP
-      # No cache step needed — DB already lives persistently on your GCP server
       - name: Prepare Directories
         run: |
           mkdir -p $HOME/owasp-dependency-check/data
           mkdir -p $HOME/owasp-dependency-check/reports/${{ github.run_number }}
 
       # Step 6: Run OWASP Dependency Check via Docker
-      # Uses the existing NVD DB on GCP — no re-download on every run ✅
+      # "|| true" ensures report is ALWAYS written before we check for vulnerabilities
       - name: Run OWASP Dependency Check
         run: |
           docker run --rm \
@@ -56,29 +56,63 @@ jobs:
             --out /report \
             --nvdApiKey ${{ secrets.NVD_API_KEY }} \
             --nvdApiDelay 1000 \
-            --failOnCVSS 1 \
             --enableRetired \
             --nodeAuditSkipDevDependencies \
-            --exclude "**/node_modules/**"
+            --exclude "**/node_modules/**" || true
 
-      # Step 7: Upload SARIF to GitHub Security tab
+      # Step 7: Check for vulnerabilities and fail pipeline if found
+      # Runs AFTER report is saved so artifacts are always uploaded first
+      - name: Check For Vulnerabilities
+        run: |
+          REPORT="$HOME/owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.json"
+
+          if [ ! -f "$REPORT" ]; then
+            echo "❌ Report file not found — scan may have failed to run."
+            exit 1
+          fi
+
+          echo "✅ Report found. Checking for vulnerabilities..."
+
+          VULN_COUNT=$(python3 -c "
+          import json, sys
+          with open('$REPORT') as f:
+              data = json.load(f)
+          vulns = 0
+          for dep in data.get('dependencies', []):
+              for v in dep.get('vulnerabilities', []):
+                  cvss = v.get('cvssv3', {}).get('baseScore') or v.get('cvssv2', {}).get('score') or 0
+                  if float(cvss) >= 1:
+                      vulns += 1
+          print(vulns)
+          ")
+
+          echo "Vulnerabilities found: $VULN_COUNT"
+
+          if [ "$VULN_COUNT" -gt 0 ]; then
+            echo "❌ $VULN_COUNT vulnerabilities found! Failing pipeline to block merge."
+            exit 1
+          else
+            echo "✅ No vulnerabilities found. Pipeline passing."
+          fi
+
+      # Step 8: Upload SARIF to GitHub Security tab
       - name: Upload SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
-          sarif_file: /home/cloud_user_p_ad216890/owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.sarif
+          sarif_file: ${{ env.HOME }}/owasp-dependency-check/reports/${{ github.run_number }}/dependency-check-report.sarif
         continue-on-error: true
 
-      # Step 8: Upload full report as downloadable artifact to GitHub
+      # Step 9: Upload full report as downloadable artifact to GitHub
       - name: Upload Dependency Check Report
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: dependency-check-report-${{ github.run_number }}
-          path: /home/cloud_user_p_ad216890/owasp-dependency-check/reports/${{ github.run_number }}/
+          path: ${{ env.HOME }}/owasp-dependency-check/reports/${{ github.run_number }}/
           retention-days: 30
 
-      # Step 9: Cleanup old reports on GCP (keep last 10 runs only)
+      # Step 10: Cleanup old reports on GCP (keep last 10 runs only)
       - name: Cleanup Old Reports
         if: always()
         run: |
@@ -87,7 +121,7 @@ jobs:
           echo "Kept last 10 reports. Current reports:"
           ls -lh $HOME/owasp-dependency-check/reports/
 
-      # Step 10: Print summary to Actions log
+      # Step 11: Print summary to Actions log
       - name: Print Scan Summary
         if: always()
         run: |
