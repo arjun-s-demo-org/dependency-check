@@ -42,6 +42,13 @@ jobs:
       # "|| true" ensures report is ALWAYS written before we check for vulnerabilities
       - name: Run OWASP Dependency Check
         run: |
+          echo "=== Checking NVD data directory ==="
+          ls -lh $HOME/owasp-dependency-check/data/ | head -5
+
+          echo "=== Checking report directory ==="
+          ls -lh $HOME/owasp-dependency-check/reports/${{ github.run_number }}/
+
+          echo "=== Running Docker scan ==="
           docker run --rm \
             -u $(id -u):$(id -g) \
             --volume ${{ github.workspace }}:/src:z \
@@ -58,7 +65,10 @@ jobs:
             --nvdApiDelay 1000 \
             --enableRetired \
             --nodeAuditSkipDevDependencies \
-            --exclude "**/node_modules/**" || true
+            --exclude "**/node_modules/**"
+          
+          echo "=== Files written to report dir ==="
+          ls -lh $HOME/owasp-dependency-check/reports/${{ github.run_number }}/
 
       # Step 7: Check for vulnerabilities and fail pipeline if found
       # Runs AFTER report is saved so artifacts are always uploaded first
